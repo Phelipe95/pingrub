@@ -1,0 +1,110 @@
+#!/usr/bin/python3
+"""PinGRUB - rotulos do menu em alta definicao.
+
+Com Secure Boot ligado o GRUB recusa fontes externas e so tem uma fonte de 16 px.
+Este script roda no fim do update-grub, desenha cada titulo como PNG e liga o PNG
+a entrada pela opcao --class. Se algo falhar, nao altera nada: o menu continua
+funcionando com o tema basico (theme.txt).
+"""
+import hashlib, os, re, stat, sys
+
+TEMA = os.environ.get("PINGRUB_TEMA", "/boot/grub/themes/pingrub")
+ENTRADA = re.compile(r"""^(\s*(?:menuentry|submenu)\s+)('(?:[^']|'\\'')*'|"[^"$`\\]*")(?=\s)""")
+QUALQUER = re.compile(r"^\s*(?:menuentry|submenu)\s")
+
+
+def rotulo(titulo, cfg):
+    from PIL import Image, ImageDraw, ImageFont
+    w, h, corpo = cfg["largura"], cfg["altura"], cfg["corpo"]
+    nome = "pg-" + hashlib.md5(repr((titulo, sorted(cfg.items()), 6)).encode()).hexdigest()[:16]
+    destino = os.path.join(TEMA, "icons", nome + ".png")
+    if os.path.exists(destino):
+        return nome
+
+    def fonte(px):
+        f = ImageFont.truetype(os.path.join(TEMA, "fonte", cfg["fonte"]), px)
+        f.set_variation_by_axes([500 if b"eight" in e["name"] else 100 for e in f.get_variation_axes()])
+        return f
+
+    margem = h // 7 if cfg.get("brilho") else 1             # espaco para o halo nao ser cortado
+    util = w - 2 - 2 * margem
+    px, minimo, txt = corpo, int(corpo * 0.5), titulo
+    while px > minimo and fonte(px).getlength(txt) > util:
+        px -= 1
+    f = fonte(px)
+    while f.getlength(txt) > util and len(txt) > 8:
+        meio = len(txt) // 2
+        txt = txt[:meio - 2].rstrip("…") + "…" + txt[meio + 1:].lstrip("…")
+    im = Image.new("RGBA", (w, h), tuple(cfg["cor"]) + (0,))
+    topo, base = f.getbbox("H", anchor="ls")[1::2]
+    mascara = Image.new("L", (w, h), 0)
+    ImageDraw.Draw(mascara).text((margem, round(h / 2 - (topo + base) / 2)), txt, font=f, fill=255, anchor="ls")
+    im.putalpha(mascara)
+    if cfg.get("brilho"):                                   # halo de fosforo
+        from PIL import ImageFilter
+        halo = mascara.filter(ImageFilter.GaussianBlur(corpo / 7)).point(lambda a: int(a * 0.75))
+        fundo = Image.new("RGBA", (w, h), tuple(cfg["brilho"]) + (0,))
+        fundo.putalpha(halo)
+        im = Image.alpha_composite(fundo, im)
+    im.save(destino + ".tmp", "PNG")
+    os.replace(destino + ".tmp", destino)
+    return nome
+
+
+def transforma(texto):
+    import json
+    with open(os.path.join(TEMA, "rotulos.json")) as a:
+        cfg = json.load(a)
+    if "/pingrub/theme.txt" not in texto:
+        return None
+    linhas, achados = texto.split("\n"), []
+    for i, l in enumerate(linhas):
+        if not QUALQUER.match(l):
+            continue
+        m = ENTRADA.match(l)
+        if not m:
+            raise ValueError("entrada nao reconhecida: " + l.strip()[:80])
+        t = m.group(2)
+        t = t[1:-1].replace("'\\''", "'")
+        achados.append((i, m, t))
+    # "Windows Boot Manager (em /dev/nvme0n1p1)" -> "Windows Boot Manager", se nao ficar ambiguo
+    curto = {t: re.sub(r"\s*\(\w+ /dev/[^)]*\)\s*$", "", t) for _, _, t in achados}
+    usos = list(curto.values())
+    os.makedirs(os.path.join(TEMA, "icons"), exist_ok=True)
+    for i, m, t in achados:
+        nome = rotulo(curto[t] if usos.count(curto[t]) == 1 else t, cfg)
+        linhas[i] = linhas[i][:m.end()] + " --class " + nome + linhas[i][m.end():]
+    if not achados:
+        return None
+    return "\n".join(linhas).replace("/pingrub/theme.txt", "/pingrub/theme-hd.txt")
+
+
+def main():
+    if len(sys.argv) == 3:                                  # modo teste: entrada saida
+        with open(sys.argv[1]) as a:
+            novo = transforma(a.read())
+        with open(sys.argv[2], "w") as a:
+            a.write(novo)
+        return
+    # grub-mkconfig faz: exec > grub.cfg.new ; reescrevemos esse mesmo arquivo
+    if not stat.S_ISREG(os.fstat(1).st_mode):
+        return
+    with open("/proc/self/fd/1") as a:
+        velho = a.read()
+    novo = transforma(velho)
+    if novo is None:
+        return
+    dados = novo.encode()
+    os.ftruncate(1, 0)
+    os.lseek(1, 0, os.SEEK_SET)
+    while dados:
+        dados = dados[os.write(1, dados):]
+    print("PinGRUB: rotulos em alta definicao aplicados", file=sys.stderr)
+
+
+try:
+    main()
+except Exception as e:                                      # nunca derruba o update-grub
+    print("PinGRUB: aviso, mantendo tema basico:", e, file=sys.stderr)
+    if len(sys.argv) == 3:
+        sys.exit(1)

@@ -1,0 +1,42 @@
+# PinGRUB - rotulos em imagem (Secure Boot)
+title-text: ""
+desktop-image: "background.png"
+desktop-image-scale-method: "stretch"
+desktop-color: "#d86418"
+terminal-box: "terminal_box_*.png"
+terminal-border: "0"
+terminal-left: "4%"
+terminal-top: "6%"
+terminal-width: "92%"
+terminal-height: "88%"
+
++ boot_menu {
+  left = 4%-16
+  top = 36%+5
+  width = 45%
+  height = 52%
+  item_font = "Unifont Regular 16"
+  item_color = "#fff7ee"
+  selected_item_color = "#fff7ee"
+  item_height = 92
+  item_padding = 0
+  item_spacing = 0
+  icon_width = 740
+  icon_height = 92
+  item_icon_space = 3000
+  selected_item_pixmap_style = "select_*.png"
+  scrollbar = false
+}
+
++ progress_bar {
+  id = "__timeout__"
+  left = 4%+10
+  top = 88%+8
+  width = 32%-4
+  height = 28
+  show_text = false
+  text = ""
+  font = "Unifont Regular 16"
+  bar_style = "barra_*.png"
+  highlight_style = "tempo_*.png"
+}
